@@ -135,6 +135,42 @@ CREATE TABLE IF NOT EXISTS original_releases (
 );
 CREATE INDEX IF NOT EXISTS idx_releases_user ON original_releases(user_id);
 
+CREATE TABLE IF NOT EXISTS audio_recordings (
+  id TEXT PRIMARY KEY,
+  box_id TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
+  cup_no INTEGER NOT NULL UNIQUE,
+  title TEXT NOT NULL,
+  file TEXT NOT NULL,
+  duration_sec REAL NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  marker_freq_hz REAL NOT NULL,
+  marker_positions TEXT NOT NULL,
+  seg_dur_sec REAL NOT NULL,
+  seg_offsets TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS physical_tags (
+  uid TEXT PRIMARY KEY,
+  box_id TEXT NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  recording_id TEXT REFERENCES audio_recordings(id),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','pending_review','disabled')),
+  mismatch_note TEXT,
+  reviewed_by INTEGER REFERENCES users(id),
+  reviewed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS audio_grants (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  recording_id TEXT NOT NULL REFERENCES audio_recordings(id) ON DELETE CASCADE,
+  can_play BOOLEAN NOT NULL DEFAULT true,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, recording_id)
+);
+
 CREATE TABLE IF NOT EXISTS request_metrics (
   id BIGSERIAL PRIMARY KEY,
   ts TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -159,6 +195,7 @@ export async function migrate(): Promise<void> {
 export async function resetAllData(): Promise<void> {
   await pool.query(`
     TRUNCATE request_metrics, original_releases, access_requests, sessions,
+             audio_grants, physical_tags, audio_recordings,
              original_entitlements, grants, photos, segments, boxes, users
     RESTART IDENTITY CASCADE;
   `);

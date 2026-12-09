@@ -65,7 +65,10 @@ export function startThrottleProxy({
   bandwidthBps = 6_000_000,
 } = {}) {
   const rateBps = bandwidthBps / 8;
+  /** 逐响应实际转发字节统计（验证 harness 据此计量响应体与重复传输）。 */
+  const stats = [];
   const server = http.createServer((req, res) => {
+    const startedAt = Date.now();
     // 近似一个 RTT 的固定传播时延。
     sleep(rttMs)
       .then(() => {
@@ -80,6 +83,27 @@ export function startThrottleProxy({
           (up) => {
             res.writeHead(up.statusCode ?? 502, up.headers);
             const shaper = new RateShaper(rateBps);
+            let bytes = 0;
+            let recorded = false;
+            const record = () => {
+              if (recorded) return;
+              recorded = true;
+              stats.push({
+                ts: startedAt,
+                method: req.method,
+                url: req.url,
+                status: up.statusCode ?? 0,
+                requestRange: req.headers.range ?? null,
+                contentRange: up.headers['content-range'] ?? null,
+                bytes,
+              });
+            };
+            // 统计实际送达客户端的字节（shaper 出口处），中止时按已发部分计。
+            shaper.on('data', (chunk) => {
+              bytes += chunk.length;
+            });
+            res.on('finish', record);
+            res.on('close', record);
             up.on('error', () => {
               shaper.destroy();
               if (!res.headersSent) res.writeHead(502);
@@ -107,6 +131,10 @@ export function startThrottleProxy({
       const address = server.address();
       resolve({
         port: typeof address === 'object' && address ? address.port : port,
+        stats,
+        resetStats: () => {
+          stats.length = 0;
+        },
         close: () =>
           new Promise((r) => {
             server.close(() => r());

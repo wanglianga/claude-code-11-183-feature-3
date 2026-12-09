@@ -9,6 +9,7 @@ import { readerRouter } from './routes/reader';
 import { mediaRouter } from './routes/media';
 import { accessRouter } from './routes/access';
 import { adminRouter } from './routes/admin';
+import { audioRouter } from './routes/audio';
 
 const CSP = [
   "default-src 'self'",
@@ -54,6 +55,7 @@ export function createApp(): express.Express {
   app.use('/api/media', mediaRouter);
   app.use('/api/access-requests', accessRouter);
   app.use('/api/admin', adminRouter);
+  app.use('/api/audio', audioRouter);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'not_found', message: 'API 路径不存在' });

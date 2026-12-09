@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type AccessRequest } from '../api';
+import { api, type AccessRequest, type AudioReviewItem } from '../api';
 
 function fmtTime(iso: string): string {
   try {
@@ -11,12 +11,17 @@ function fmtTime(iso: string): string {
 
 export default function KeeperConsole() {
   const [requests, setRequests] = useState<AccessRequest[] | null>(null);
+  const [reviews, setReviews] = useState<AudioReviewItem[] | null>(null);
+  const [recOptions, setRecOptions] = useState<Array<{ id: string; cupNo: number; title: string }>>([]);
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyTag, setBusyTag] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    const r = await api.listRequests();
+    const [r, v] = await Promise.all([api.listRequests(), api.audioReviews()]);
     setRequests(r.requests);
+    setReviews(v.reviews);
+    setRecOptions(v.recordings);
   }, []);
 
   useEffect(() => {
@@ -46,6 +51,25 @@ export default function KeeperConsole() {
 
   const pending = requests?.filter((r) => r.status === 'pending') ?? [];
   const decided = requests?.filter((r) => r.status !== 'pending') ?? [];
+  const pendingTags = reviews?.filter((t) => t.status === 'pending_review') ?? [];
+  const handledTags = reviews?.filter((t) => t.status !== 'pending_review') ?? [];
+
+  const reviewTag = async (uid: string, action: 'activate' | 'disable', recordingId?: string) => {
+    setBusyTag(uid);
+    setNotice(null);
+    try {
+      await api.reviewTag(uid, action, recordingId);
+      setNotice({
+        kind: 'info',
+        text: action === 'activate' ? `标签 ${uid} 已核对开放，扫码即可按权限播放。` : `标签 ${uid} 已停用。`,
+      });
+      await reload();
+    } catch (err) {
+      setNotice({ kind: 'error', text: err instanceof Error ? err.message : '标签复核失败' });
+    } finally {
+      setBusyTag(null);
+    }
+  };
 
   return (
     <div className="console-grid">
@@ -89,6 +113,82 @@ export default function KeeperConsole() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+      </section>
+
+      <section className="panel">
+        <div className="panel-head">
+          <h2>🏷️ 标签复核</h2>
+          <span className="spacer" />
+          <span className="tag tag-pending">{pendingTags.length} 枚待核</span>
+        </div>
+        <p className="panel-desc">
+          错配的实物标签会被挂起（扫码进入时显示「待核」，不签发任何媒体地址）。
+          核对无误后可确认开放（保持或改绑录音），或停用该标签。
+        </p>
+        {pendingTags.length === 0 ? (
+          <div className="empty-state"><span className="big">✅</span>没有待核的标签。</div>
+        ) : (
+          <div className="request-list">
+            {pendingTags.map((t) => (
+              <div className="request-card" key={t.uid}>
+                <span style={{ fontSize: 26 }}>⚠️</span>
+                <div className="r-main">
+                  <b>{t.label} <span className="mono" style={{ fontSize: 12, color: 'var(--ink-soft)' }}>{t.uid}</span></b>
+                  <div className="r-meta">当前登记 → {t.recordingId ?? '未绑定'}</div>
+                  <p>{t.mismatchNote ?? '标签与登记材料不符'}</p>
+                </div>
+                <div className="request-actions">
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={busyTag === t.uid}
+                    onClick={() => void reviewTag(t.uid, 'activate')}
+                  >
+                    ✓ 登记无误，开放
+                  </button>
+                  {recOptions
+                    .filter((r) => r.id !== t.recordingId)
+                    .map((r) => (
+                      <button
+                        key={r.id}
+                        className="btn btn-ghost btn-sm"
+                        disabled={busyTag === t.uid}
+                        onClick={() => void reviewTag(t.uid, 'activate', r.id)}
+                      >
+                        改绑 {r.cupNo} 号
+                      </button>
+                    ))}
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    disabled={busyTag === t.uid}
+                    onClick={() => void reviewTag(t.uid, 'disable')}
+                  >
+                    停用
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+        {handledTags.some((t) => t.reviewedAt) && (
+          <div className="table-wrap" style={{ marginTop: 12 }}>
+            <table className="matrix">
+              <thead>
+                <tr><th>标签</th><th>状态</th><th>绑定</th><th>复核人</th><th>复核时间</th></tr>
+              </thead>
+              <tbody>
+                {handledTags.filter((t) => t.reviewedAt).map((t) => (
+                  <tr key={t.uid}>
+                    <td className="mono">{t.uid}</td>
+                    <td><span className={`tag ${t.status === 'active' ? 'tag-approved' : 'tag-locked'}`}>{t.status === 'active' ? '已开放' : '已停用'}</span></td>
+                    <td className="mono">{t.recordingId ?? '—'}</td>
+                    <td>{t.reviewedBy ?? '—'}</td>
+                    <td>{t.reviewedAt ? fmtTime(t.reviewedAt) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </section>

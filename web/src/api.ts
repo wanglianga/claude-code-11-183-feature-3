@@ -270,4 +270,62 @@ export const api = {
   metrics: () => request<MetricsResponse>('/api/admin/metrics', { stage: 'admin-metrics' }),
   overview: () =>
     request<{ photos: number; revoked: number; pendingRequests: number; users: number }>('/api/admin/overview'),
+
+  /* ---------------- 纪念杯：实物标签与录音 ---------------- */
+  audioStand: () => request<AudioStandResponse>('/api/audio/stand', { stage: 'audio-stand' }),
+  resolveTag: (uid: string) => request<TagResolveResponse>(`/api/audio/tags/${encodeURIComponent(uid)}`, { stage: 'tag-resolve' }),
+  audioReviews: () => request<AudioReviewsResponse>('/api/audio/reviews', { stage: 'tag-review' }),
+  reviewTag: (uid: string, action: 'activate' | 'disable', recordingId?: string) =>
+    request<{ ok: boolean; uid: string; status: string; recordingId?: string }>(
+      `/api/audio/tags/${encodeURIComponent(uid)}/review`,
+      { method: 'POST', body: JSON.stringify({ action, recordingId }), stage: 'tag-review' },
+    ),
 };
+
+/* ---------------- 纪念杯：标签 / 录音 DTO ---------------- */
+
+export type TagStatus = 'active' | 'pending_review' | 'disabled';
+
+export interface StandTagDto {
+  uid: string;
+  label: string;
+  status: TagStatus;
+  cupNo: number | null;
+  mismatchNote?: string;
+}
+
+export interface AudioStandResponse {
+  tags: StandTagDto[];
+  recordings: Array<{ id: string; cupNo: number; title: string; durationSec: number; markerFreqHz: number }>;
+  playable: string[];
+}
+
+export interface TagRecordingDto {
+  id: string;
+  cupNo: number;
+  title: string;
+  durationSec: number;
+  marker: { freqHz: number; positionsSec: number[] };
+  stream: { url: string; sha256: string; totalBytes: number; segDurSec: number; offsets: number[] };
+}
+
+export type TagResolveResponse =
+  | { status: 'ok'; tag: { uid: string; label: string; status: TagStatus }; canPlay: true; recording: TagRecordingDto }
+  | { status: 'ok'; tag: { uid: string; label: string; status: TagStatus }; canPlay: false; recording: { cupNo: number; title: string; durationSec: number } }
+  | { status: 'pending_review'; tag: { uid: string; label: string; status: TagStatus }; mismatchNote: string }
+  | { status: 'disabled'; tag: { uid: string; label: string; status: TagStatus } };
+
+export interface AudioReviewItem {
+  uid: string;
+  label: string;
+  status: TagStatus;
+  recordingId: string | null;
+  mismatchNote: string | null;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+}
+
+export interface AudioReviewsResponse {
+  reviews: AudioReviewItem[];
+  recordings: Array<{ id: string; cupNo: number; title: string }>;
+}

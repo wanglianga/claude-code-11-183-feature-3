@@ -382,3 +382,23 @@ table.matrix { width: 100%; border-collapse: collapse; font-size: 13px; min-widt
   .nav-tabs { order: 3; width: 100%; margin-left: 0; overflow-x: auto; }
   .topbar-user { margin-left: auto; }
 }
+
+/* ---------------- 纪念杯音频页 ---------------- */
+.tag-locked { background: #eee9df; color: #8d8474; }
+.player-row { display: flex; align-items: center; gap: 14px; margin: 14px 0 10px; flex-wrap: wrap; }
+.player-pos { font-size: 14px; color: var(--ink-soft); font-weight: 700; }
+.player-track {
+  height: 8px; border-radius: 999px; background: var(--paper-deep);
+  border: 1px solid var(--line); overflow: hidden; margin-bottom: 14px;
+}
+.player-fill { height: 100%; background: linear-gradient(90deg, var(--green), #5b8f7d); transition: width .25s linear; }
+.chip-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.chip-label { font-size: 13px; color: var(--ink-soft); font-weight: 600; }
+.chip {
+  border: 1px solid var(--line); background: #fff; border-radius: 999px;
+  padding: 6px 13px; font-size: 12.5px; font-weight: 700; color: var(--ink);
+  cursor: pointer; transition: border-color .12s ease, background .12s ease;
+}
+.chip:hover { border-color: var(--green); background: var(--green-soft); }
+.chip-active { background: var(--green); border-color: var(--green); color: #fff; }
+.chip-active:hover { background: var(--green-deep); border-color: var(--green-deep); }

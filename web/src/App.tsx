@@ -5,9 +5,11 @@ import Reader from './components/Reader';
 import OwnerConsole from './components/OwnerConsole';
 import KeeperConsole from './components/KeeperConsole';
 import MetricsPanel from './components/MetricsPanel';
+import StandPage from './components/StandPage';
+import TagAudioPage from './components/TagAudioPage';
 
 type Me = { user: UserInfo; permissions: Permissions };
-type Tab = 'reader' | 'assign' | 'keeper' | 'metrics';
+type Tab = 'reader' | 'stand' | 'assign' | 'keeper' | 'metrics';
 
 const ROLE_LABEL: Record<UserInfo['role'], string> = {
   owner: '主人',
@@ -16,10 +18,27 @@ const ROLE_LABEL: Record<UserInfo['role'], string> = {
   visitor: '亲友访客',
 };
 
+function tagUidOf(pathname: string): string | null {
+  const m = /^\/t\/([A-Za-z0-9-]+)\/?$/.exec(pathname);
+  return m ? m[1] : null;
+}
+
 export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [booting, setBooting] = useState(true);
   const [tab, setTab] = useState<Tab>('reader');
+  const [path, setPath] = useState(window.location.pathname);
+
+  useEffect(() => {
+    const onPop = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const navigate = useCallback((to: string) => {
+    if (window.location.pathname !== to) window.history.pushState(null, '', to);
+    setPath(to);
+  }, []);
 
   useEffect(() => {
     api
@@ -59,12 +78,19 @@ export default function App() {
   }
 
   const { user, permissions } = me;
+  const tagUid = tagUidOf(path);
   const tabs: Array<{ key: Tab; label: string; show: boolean }> = [
     { key: 'reader', label: '📖 阅读纪念盒', show: true },
+    { key: 'stand', label: '🏺 展台标签', show: true },
     { key: 'assign', label: '🧭 主人指派 / 撤回', show: permissions.canManage },
     { key: 'keeper', label: '🔑 保管人放行', show: permissions.canApprove },
     { key: 'metrics', label: '📊 响应量观测', show: permissions.canManage },
   ];
+
+  const goTab = (key: Tab) => {
+    setTab(key);
+    if (tagUid) navigate('/');
+  };
 
   return (
     <div className="app-shell">
@@ -83,8 +109,8 @@ export default function App() {
               .map((t) => (
                 <button
                   key={t.key}
-                  className={`nav-tab ${tab === t.key ? 'active' : ''}`}
-                  onClick={() => setTab(t.key)}
+                  className={`nav-tab ${!tagUid && tab === t.key ? 'active' : ''}`}
+                  onClick={() => goTab(t.key)}
                 >
                   {t.label}
                 </button>
@@ -107,10 +133,17 @@ export default function App() {
       </header>
 
       <main className="main">
-        {tab === 'reader' && <Reader user={user} permissions={permissions} onRefreshMe={refreshMe} />}
-        {tab === 'assign' && permissions.canManage && <OwnerConsole />}
-        {tab === 'keeper' && permissions.canApprove && <KeeperConsole />}
-        {tab === 'metrics' && permissions.canManage && <MetricsPanel />}
+        {tagUid ? (
+          <TagAudioPage key={tagUid} uid={tagUid} me={user} onNavigate={navigate} />
+        ) : (
+          <>
+            {tab === 'reader' && <Reader user={user} permissions={permissions} onRefreshMe={refreshMe} />}
+            {tab === 'stand' && <StandPage onNavigate={navigate} />}
+            {tab === 'assign' && permissions.canManage && <OwnerConsole />}
+            {tab === 'keeper' && permissions.canApprove && <KeeperConsole />}
+            {tab === 'metrics' && permissions.canManage && <MetricsPanel />}
+          </>
+        )}
       </main>
 
       <footer className="footer-note">

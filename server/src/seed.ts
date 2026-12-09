@@ -14,6 +14,7 @@ import {
   ORIGINAL_FILENAME,
   type ContentManifest,
 } from './content';
+import { generateAudioContent, AUDIO_RECORDINGS, type AudioManifest } from './audio-content';
 
 interface AccountSeed {
   username: string;
@@ -107,6 +108,67 @@ async function seedContent(manifest: ContentManifest, userIds: Map<string, numbe
   );
 }
 
+/* ---------------- 纪念杯录音：录音 / 实物标签 / 播放授权 ---------------- */
+
+/** 展台实物标签：TAG-MIS-4 是错配待核标签（在①号杯旁拾得，登记却指向②号材料）。 */
+const TAG_SEEDS: Array<{ uid: string; label: string; recordingId: string | null; status: 'active' | 'pending_review'; note?: string }> = [
+  { uid: 'TAG-CUP-1', label: '展台纪念杯 ①', recordingId: 'rec-1', status: 'active' },
+  { uid: 'TAG-CUP-2', label: '展台纪念杯 ②', recordingId: 'rec-2', status: 'active' },
+  { uid: 'TAG-CUP-3', label: '展台纪念杯 ③', recordingId: 'rec-3', status: 'active' },
+  {
+    uid: 'TAG-MIS-4',
+    label: '拾得的脱落标签 ④',
+    recordingId: 'rec-2',
+    status: 'pending_review',
+    note: '标签在 ① 号杯旁拾得，登记却指向 ② 号杯材料，疑似错配，待保管人核对后再开放',
+  },
+];
+
+/** 播放授权矩阵：guest（亲友）只有 ①② 两段；第三段不给这位亲友。 */
+const AUDIO_GRANT_PLAN: Record<string, Record<string, boolean>> = {
+  jia: { 'rec-1': true, 'rec-2': false, 'rec-3': false },
+  yi: { 'rec-1': true, 'rec-2': true, 'rec-3': false },
+  guest: { 'rec-1': true, 'rec-2': true, 'rec-3': false },
+};
+
+async function seedAudio(manifest: AudioManifest, userIds: Map<string, number>): Promise<void> {
+  for (const rec of manifest.recordings) {
+    await pool.query(
+      `INSERT INTO audio_recordings
+        (id, box_id, cup_no, title, file, duration_sec, size_bytes, sha256,
+         marker_freq_hz, marker_positions, seg_dur_sec, seg_offsets)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+       ON CONFLICT (id) DO NOTHING`,
+      [
+        rec.id, BOX_ID, rec.cupNo, rec.title, rec.file, rec.durationSec, rec.sizeBytes, rec.sha256,
+        rec.markerFreqHz, JSON.stringify(manifest.markerPositionsSec),
+        manifest.format.segmentDurSec, JSON.stringify(rec.segmentOffsets),
+      ],
+    );
+  }
+
+  for (const tag of TAG_SEEDS) {
+    await pool.query(
+      `INSERT INTO physical_tags (uid, box_id, label, recording_id, status, mismatch_note)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (uid) DO NOTHING`,
+      [tag.uid, BOX_ID, tag.label, tag.recordingId, tag.status, tag.note ?? null],
+    );
+  }
+
+  for (const [username, plan] of Object.entries(AUDIO_GRANT_PLAN)) {
+    const userId = userIds.get(username);
+    if (!userId) continue;
+    for (const rec of AUDIO_RECORDINGS) {
+      await pool.query(
+        `INSERT INTO audio_grants (user_id, recording_id, can_play) VALUES ($1,$2,$3)
+         ON CONFLICT (user_id, recording_id) DO NOTHING`,
+        [userId, rec.id, plan[rec.id] === true],
+      );
+    }
+  }
+}
+
 export async function runSeed(options: { reset?: boolean } = {}): Promise<void> {
   await migrate();
   if (options.reset) {
@@ -116,6 +178,10 @@ export async function runSeed(options: { reset?: boolean } = {}): Promise<void> 
   const content = generateContent(config.dataDir);
   const userIds = await ensureUsers();
   await seedContent(content.manifest, userIds);
+
+  // 纪念杯录音：确定性生成（已生成且哈希一致时跳过编码），并写入录音/标签/授权。
+  const audio = await generateAudioContent(config.dataDir);
+  await seedAudio(audio.manifest, userIds);
 
   // 清理过期会话/释放（幂等维护）。
   await pool.query('DELETE FROM sessions WHERE expires_at < now()');
@@ -128,6 +194,13 @@ export async function runSeed(options: { reset?: boolean } = {}): Promise<void> 
   console.log(`[seed] 原件 ${content.originalSize} 字节 (${(content.originalSize / 1024 / 1024).toFixed(3)} MiB) sha256=${content.originalSha256.slice(0, 24)}…`);
   console.log(`[seed] 常用照片区 p01–p06 主图合计 ${content.commonPhotoBytes} 字节 (${(content.commonPhotoBytes / 1024).toFixed(1)} KiB)`);
   console.log(`[seed] 照片 40 张；可见数 甲=${jiaCount} 乙=${yiCount} 访客=${guestCount}`);
+  for (const rec of audio.manifest.recordings) {
+    console.log(
+      `[seed] 录音 ${rec.id}（${rec.cupNo} 号杯）${rec.durationSec}s ${(rec.sizeBytes / 1024 / 1024).toFixed(2)} MiB` +
+      ` 标识 ${rec.markerFreqHz}Hz@${audio.manifest.markerPositionsSec.join(',')}s sha256=${rec.sha256.slice(0, 16)}…${audio.reused ? '（复用）' : ''}`,
+    );
+  }
+  if (!audio.reused) console.log(`[seed] 三段录音编码耗时 ${(audio.encodeMs / 1000).toFixed(1)}s`);
   console.log('[seed] 测试账号: owner/owner123 keeper/keeper123 jia/jia123 yi/yi123 guest/guest123');
 }
 

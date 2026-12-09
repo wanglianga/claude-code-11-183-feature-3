@@ -31,7 +31,7 @@ ARG NPM_REGISTRY=https://registry.npmmirror.com
 RUN npm config set registry "${NPM_REGISTRY}"
 
 COPY package.json package-lock.json ./
-# 仅生产依赖（express、pg）。
+# 仅生产依赖（express、pg、@breezystack/lamejs）。
 RUN npm ci --omit=dev --no-audit --no-fund \
     && npm cache clean --force
 
@@ -42,6 +42,7 @@ RUN mkdir -p /app/data
 VOLUME ["/app/data"]
 EXPOSE 4000
 
-# 入口先幂等迁移/种子（生成 1.2MiB 原件与 40 张照片、写入账号与权限矩阵），再启动服务；
-# 服务启动时会再次幂等校验，重复重启不会覆盖主人的撤回/授权变更。
+# 入口先幂等迁移/种子（生成 1.2MiB 原件与 40 张照片、三段 12 分钟纪念杯录音、账号与权限矩阵），
+# 再启动服务；首次种子需现场编码录音（约 2 分钟，之后落入 data 卷复用，重启秒过），
+# 且重复执行不会覆盖主人的撤回/授权与保管人的标签复核变更。
 CMD ["sh", "-c", "node server/dist/seed.js && exec node server/dist/index.js"]

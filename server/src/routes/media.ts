@@ -4,7 +4,7 @@ import path from 'node:path';
 import { query } from '../db';
 import { config } from '../config';
 import { requireAuth, type AuthedRequest } from '../auth';
-import { getPhotoAccess, canDownloadOriginal, getBoxRow, type PhotoRow } from '../permissions';
+import { getPhotoAccess, canDownloadOriginal, getBoxRow, canPlayAudio, getAudioRecording, type PhotoRow } from '../permissions';
 
 export const mediaRouter = Router();
 
@@ -68,6 +68,62 @@ mediaRouter.get('/original/meta', requireAuth, async (req: AuthedRequest, res, n
       sha256: box.original_sha256,
       commonPhotoBytes: box.original_common_bytes,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * 纪念杯录音流式媒体：支持 HTTP Range（分段精确取字节）。
+ * 每次请求（含每个 Range）都实时判定播放权；未授权一律 403 JSON，不返回任何媒体字节。
+ */
+mediaRouter.get('/audio/:id', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const rec = await getAudioRecording(req.params.id);
+    if (!rec) {
+      res.status(404).json({ error: 'recording_not_found', message: '录音不存在' });
+      return;
+    }
+    if (!(await canPlayAudio(req.user!, rec.id))) {
+      res.status(403).json({ error: 'audio_forbidden', message: '这段录音没有授权给你' });
+      return;
+    }
+    const filePath = path.join(config.dataDir, rec.file);
+    let size: number;
+    try {
+      size = fs.statSync(filePath).size;
+    } catch {
+      res.status(500).json({ error: 'asset_missing', message: '录音文件尚未生成' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    const range = req.headers.range;
+    if (range) {
+      const m = /^bytes=(\d+)-(\d*)$/.exec(range.trim());
+      if (!m) {
+        res.status(416).setHeader('Content-Range', `bytes */${size}`).json({ error: 'range_not_satisfiable' });
+        return;
+      }
+      const start = Number(m[1]);
+      const end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+      if (!Number.isFinite(start) || start > end || start >= size) {
+        res.status(416).setHeader('Content-Range', `bytes */${size}`).json({ error: 'range_not_satisfiable' });
+        return;
+      }
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+      res.setHeader('Content-Length', end - start + 1);
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+
+    res.setHeader('Content-Length', size);
+    fs.createReadStream(filePath).pipe(res);
   } catch (err) {
     next(err);
   }
